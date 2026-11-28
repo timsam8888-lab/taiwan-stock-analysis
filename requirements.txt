@@ -1,0 +1,2 @@
+yfinance>=0.2.65
+mplfinance>=0.12.10b0
