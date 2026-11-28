@@ -21,6 +21,6 @@ python stock_chart.py
 從 GitHub 下載 `stock_chart.py`，上傳到 Colab 左側的「檔案」面板。在程式碼區塊依序執行：
 
 ```python
-%pip -q install yfinance mplfinance
+%pip -q install yfinance mplfinance six
 %run /content/stock_chart.py
 ```
