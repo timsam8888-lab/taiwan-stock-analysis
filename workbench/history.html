@@ -1,0 +1,64 @@
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>歷史回推｜台股觀測室</title><style>BASE_CSS
+input{font:inherit;padding:9px 11px;border:1px solid #c2d1ce;border-radius:7px;width:100%;background:white;color:inherit}header a{color:white}.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr))}.field{min-width:0}#note{color:#435759}form p{margin:14px 0 0}.wrap{max-height:58vh}th{position:sticky;top:0;background:#eef4f3}.actions{display:flex;align-items:center;gap:12px;margin-top:18px}#state{padding:12px 0}.panel h2{margin-bottom:6px}</style>
+<header><b><span class="logo">▥</span>台股觀測室</b><a href="/">返回盤中掃描</a></header>
+<main><h1>歷史回推</h1><p>指定日期，逐日查看收盤後符合策略的股票。</p>
+<form class="panel" id="form"><h2>查詢條件</h2><div class="controls">
+<div class="field"><label for="m">市場</label><select id="m"><option value="both">全部市場（上市＋上櫃）</option><option value="tse">上市</option><option value="otc">上櫃</option></select></div>
+<div class="field"><label for="s">策略</label><select id="s"><option value="all">全部三種策略</option><option value="long">回後買上漲</option><option value="short">彈後空下跌</option><option value="floor">地板股</option></select></div>
+<div class="field"><label for="from">起始日期</label><input required type="date" id="from" min="2023-01-01"></div>
+<div class="field"><label for="to">結束日期</label><input required type="date" id="to" min="2023-01-01"></div>
+<div class="field"><label for="code">股票代碼（選填）</label><input id="code" pattern="[0-9]{4}" maxlength="4" placeholder="留白掃描全市場" inputmode="numeric"></div></div>
+<p class="meta">起訖日期相同可查單日。使用目前公司名單與股本，依還原權息日 K 計算，歷史資料自 2023 年起累積。</p><div class="actions"><button id="run" class="primary">開始回推</button><button type="button" id="stop" hidden>停止</button></div></form>
+<section class="panel"><div class="top"><h2>歷史命中紀錄</h2><button id="save" disabled>下載 CSV</button></div><div id="state" role="status">尚未查詢</div><progress hidden id="progress"></progress><div class="wrap"><table hidden id="table"><thead><tr id="head"></tr></thead><tbody id="rows"></tbody></table></div><div id="note" class="meta"></div></section></main>
+<script>
+const el=id=>document.getElementById(id),form=el('form'),fields=[...form.querySelectorAll('input,select')];
+const local=new Date(Date.now()+28800000);
+if(local.getUTCHours()*60+local.getUTCMinutes()<810)local.setUTCDate(local.getUTCDate()-1);
+const latest=local.toISOString().slice(0,10);
+while([0,6].includes(local.getUTCDay()))local.setUTCDate(local.getUTCDate()-1);
+for(const id of ['from','to']){el(id).value=local.toISOString().slice(0,10);el(id).max=latest}
+const columns=['日期','代號','名稱','市場','股本（億）','策略','還原收盤價','漲跌幅（%）','成交量（張）','量比','前高 H2','前低 L2','布林下軌','距參考價（%）'];
+columns.forEach(s=>{const th=document.createElement('th');th.textContent=s;el('head').append(th)});
+const fmt=(n,k=2)=>Number.isFinite(n)?n.toFixed(k):'';
+function values(r){return [r.date,r.code,r.name,r.market,fmt(r.capital),r.type,fmt(r.close),fmt(r.gain),fmt(r.volume,0),fmt(r.ratio),fmt(r.H),fmt(r.L),fmt(r.band),fmt(r.distance)]}
+let matches=[],active=false,stop=false;
+async function api(path){const r=await fetch(path);if(!r.ok)throw Error();return r.json()}
+el('stop').onclick=()=>{stop=true;el('stop').disabled=true;el('state').textContent='正在完成已送出的批次…'};
+el('from').onchange=()=>{if(el('to').value<el('from').value)el('to').value=el('from').value};
+el('save').onclick=()=>{const data=[columns,...matches.map(values)].map(row=>row.map(x=>'"'+String(x).replaceAll('"','""')+'"').join(',')).join('\r\n');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\uFEFF'+data],{type:'text/csv;charset=utf-8'}));a.download='歷史回推.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
+form.onsubmit=async event=>{
+ event.preventDefault();if(active)return;
+ const start=el('from').value,end=el('to').value,code=el('code').value.trim(),strategy=el('s').value;
+ if(start>end){el('state').textContent='結束日期必須等於或晚於起始日期';return}
+ active=true;stop=false;matches=[];fields.forEach(x=>x.disabled=true);el('run').disabled=true;el('stop').hidden=false;el('stop').disabled=false;el('rows').replaceChildren();el('save').disabled=true;el('table').hidden=true;el('note').textContent='';el('state').textContent='讀取股票名單中…';
+ let done=0,total=0,missing=0,noBars=0;const errors=[],batches=[];
+ const otcNames=HISTORY_OTC_NAMES;
+ try{
+ for(const m of el('m').value==='both'?['tse','otc']:[el('m').value]){
+ try{let roster;
+ try{roster=await api('/companies?market='+m);if(!roster.length)throw Error()}
+ catch(error){
+  if(m!=='otc')throw error;
+  roster=Object.entries(otcNames).map(([code,name])=>({code,name,capital:null}));
+  errors.push('上櫃使用備援名單 '+roster.length+' 檔');
+ }
+ if(m==='otc')roster=roster.map(row=>({...row,name:row.name||otcNames[row.code]||row.code}));
+ const companies=roster.filter(r=>!code||r.code===code);total+=companies.length;for(let i=0;i<companies.length;i+=5)batches.push([m,companies.slice(i,i+5)])}catch{errors.push((m==='tse'?'上市':'上櫃')+'公司名單取得失敗')}
+ }
+ el('progress').hidden=!total;el('progress').max=total||1;el('progress').value=0;
+ async function scan(){while(!stop&&batches.length){
+ const [m,stocks]=batches.shift();
+ try{const results=await api('/historical-scan?'+new URLSearchParams({market:m,start,end,strategy,ids:stocks.map(r=>r.code).join(',')}));
+ for(const r of results){if(r.error){missing++;continue}if(!r.days)noBars++;const meta=stocks.find(x=>x.code===r.code);for(const h of r.hits)matches.push({...meta,...h,market:m==='tse'?'上市':'上櫃'})}
+ }catch{missing+=stocks.length}
+ done+=stocks.length;el('progress').value=done;el('state').textContent='查詢中　'+done+' / '+total+' 檔　·　命中 '+matches.length+' 筆';
+ }}
+ await Promise.all([scan(),scan()]);
+ matches.sort((a,b)=>b.date.localeCompare(a.date)||(b.capital??0)-(a.capital??0)||b.ratio-a.ratio);
+ const fragment=document.createDocumentFragment();for(const row of matches){const tr=document.createElement('tr');for(const value of values(row))tr.insertCell().textContent=value;fragment.append(tr)}el('rows').append(fragment);
+ el('table').hidden=!matches.length;el('save').disabled=!matches.length;
+ el('state').textContent=[start===end?start:start+' ～ '+end,stop?'已停止':'已查詢',done+' / '+total+' 檔','命中 '+matches.length+' 筆'].join('　');
+ el('note').textContent=[...errors,missing?'行情取得失敗 '+missing+' 檔':'',noBars?'區間內無日 K '+noBars+' 檔':'',!total&&!errors.length?'指定市場查無此代碼':'',matches.length?'距參考價依策略列示距前低、距前高或跌破布林下軌的百分比。':''].filter(Boolean).join(' ｜ ');
+ }finally{active=false;fields.forEach(x=>x.disabled=false);el('run').disabled=false;el('stop').hidden=true;el('progress').hidden=true}
+};
+</script></html>
