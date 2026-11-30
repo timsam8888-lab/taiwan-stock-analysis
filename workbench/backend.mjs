@@ -177,7 +177,7 @@ async function stockChart(m,code){
  });
  return Response.json({symbol,bars});
 }
-export default {async fetch(req){
+async function routeRequest(req){
  const u=new URL(req.url),route=u.pathname,m=u.searchParams.get('market');
  try{
  if(route==='/history')return new Response(HISTORY_PAGE,{headers:{'content-type':'text/html;charset=utf-8'}});
@@ -210,4 +210,15 @@ export default {async fetch(req){
  return Response.json({matched,missingQuotes,missingHistory:failures,quoteMissing:missingQuotes.length,historyMissing:failures.length,missing:missingQuotes.length+failures.length,date:latest?.date,time:latest?.time});
  }return new Response('找不到頁面',{status:404});
  }catch{return Response.json({error:'外部行情暫時無法讀取。'},{status:502})}
+}
+
+const pagesOrigin='https://timsam8888-lab.github.io';
+const pagesApiRoutes=new Set(['/companies','/list','/quote-test','/historical-scan','/scan','/stock-chart']);
+export default {async fetch(req){
+ const response=await routeRequest(req);
+ if(req.method!=='GET'||!pagesApiRoutes.has(new URL(req.url).pathname))return response;
+ const headers=new Headers(response.headers);
+ headers.append('Vary','Origin');
+ if(req.headers.get('Origin')===pagesOrigin)headers.set('Access-Control-Allow-Origin',pagesOrigin);
+ return new Response(response.body,{status:response.status,statusText:response.statusText,headers});
 }};
