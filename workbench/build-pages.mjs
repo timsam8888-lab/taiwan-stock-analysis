@@ -2,14 +2,18 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 
 const read = path => readFile(path, 'utf8');
 const output = 'dist/pages';
-const apiOrigin = 'https://tw-scan-desk-1126.auburnmug4.chatgpt.site';
+const { apiOrigin } = JSON.parse(await read('pages.config.json'));
+const apiUrl = new URL(apiOrigin);
+if (apiUrl.protocol !== 'https:' || apiOrigin !== apiUrl.origin) {
+  throw new Error('pages.config.json must specify an HTTPS API origin without a path.');
+}
 
 function connectMarketApi(html) {
   const fetchCall = 'await fetch(path';
   if (html.split(fetchCall).length !== 2) {
     throw new Error('Expected exactly one market API fetch call in the page.');
   }
-  return html.replace(fetchCall, `await fetch(new URL(path, '${apiOrigin}')`);
+  return html.replace(fetchCall, `await fetch(new URL(path, ${JSON.stringify(apiUrl.origin)})`);
 }
 
 const [page, history, backup, otcNames, chart] = await Promise.all(
