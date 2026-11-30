@@ -1,0 +1,9 @@
+{
+  "name": "taiwan-stock-workbench",
+  "main": "workbench/dist/server/index.js",
+  "compatibility_date": "2025-05-01",
+  "workers_dev": true,
+  "build": {
+    "command": "npm --prefix workbench run build"
+  }
+}
